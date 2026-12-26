@@ -85,12 +85,7 @@ def make_xc_series(idx, name):
 
 
 LIVE_CHANNELS = [make_xc_channel(i, CHANNEL_NAMES[i], STREAM_URLS[i]) for i in range(3)]
-VOD_MOVIES = [
-    make_xc_movie(0, "Test Movie 1 - Big Buck Bunny",
-                  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"),
-    make_xc_movie(1, "Test Movie 2 - Sintel",
-                  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4"),
-]
+VOD_MOVIES = [make_xc_movie(i, MOVIE_NAMES[i], MOVIE_URLS[i]) for i in range(2)]
 SERIES_LIST = [make_xc_series(0, "Test Series 1")]
 
 
@@ -103,7 +98,6 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(obj).encode())
 
     def send_m3u(self):
-        """إرسال ملف M3U نصي كامل (قنوات + أفلام)"""
         lines = ["#EXTM3U"]
         for i, (name, url) in enumerate(zip(CHANNEL_NAMES, STREAM_URLS)):
             lines.append(
@@ -130,7 +124,6 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
         return user == VALID_USERNAME and pwd == VALID_PASSWORD
 
     def handle_stream_redirect(self, parsed):
-        """معالجة مسارات /live/, /movie/, /series/"""
         path_parts = parsed.path.strip("/").split("/")
 
         if len(path_parts) >= 4 and path_parts[0] == "live":
@@ -171,11 +164,10 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
                 stream_id = int(stream_id_str) - 1
             except:
                 stream_id = 0
-            movie_urls = MOVIE_URLS
-            if 0 <= stream_id < len(movie_urls):
-                target_url = movie_urls[stream_id]
+            if 0 <= stream_id < len(MOVIE_URLS):
+                target_url = MOVIE_URLS[stream_id]
             else:
-                target_url = movie_urls[0]
+                target_url = MOVIE_URLS[0]
             self.send_response(302)
             self.send_header("Location", target_url)
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -191,7 +183,7 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
                 self.wfile.write(b"Unauthorized")
                 return True
             self.send_response(302)
-            self.send_header("Location", STREAM_URLS[0])
+            self.send_header("Location", MOVIE_URLS[0])
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             return True
@@ -204,7 +196,7 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
         action = params.get("action", [""])[0]
         path = parsed.path
 
-        # ✅ 0. /get.php → M3U نصي (للتطبيق الذي يعامله كـ M3U أو XC)
+        # ✅ 0. /get.php → M3U نصي
         if path in ("/get.php", "/get"):
             if not self.check_auth(params):
                 self.send_response(401)
@@ -218,7 +210,7 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
         if self.handle_stream_redirect(parsed):
             return
 
-        # ✅ 2. التحقق من المصادقة لـ player_api.php
+        # ✅ 2. المصادقة
         if not self.check_auth(params):
             self.send_json({"user_info": {"auth": 0, "status": "Disabled"}}, 401)
             return
@@ -251,27 +243,103 @@ class XtreamMockHandler(BaseHTTPRequestHandler):
                 },
             })
 
+        # 4. تصنيفات Live
         elif action == "get_live_categories":
             self.send_json([{"category_id": "1", "category_name": "Test Live", "parent_id": 0}])
 
+        # 5. قنوات Live
         elif action == "get_live_streams":
             self.send_json(LIVE_CHANNELS)
 
+        # 6. تصنيفات VOD
         elif action == "get_vod_categories":
             self.send_json([{"category_id": "1", "category_name": "Test Movies", "parent_id": 0}])
 
+        # 7. أفلام VOD
         elif action == "get_vod_streams":
             self.send_json(VOD_MOVIES)
 
+        # 8. تصنيفات Series
         elif action == "get_series_categories":
             self.send_json([{"category_id": "1", "category_name": "Test Series", "parent_id": 0}])
 
+        # 9. مسلسلات
         elif action == "get_series":
             self.send_json(SERIES_LIST)
 
+        # 10. EPG مختصر
         elif action == "get_short_epg":
             self.send_json({"epg_listings": []})
 
+        # 11. ✅ get_vod_info — معلومات فيلم VOD (مطلوب لفتح الفيلم)
+        elif action == "get_vod_info":
+            vod_id = params.get("vod_id", ["1"])[0]
+            try:
+                idx = int(vod_id) - 1
+            except:
+                idx = 0
+            if 0 <= idx < len(VOD_MOVIES):
+                movie = VOD_MOVIES[idx]
+            else:
+                movie = VOD_MOVIES[0]
+            self.send_json({
+                "info": {
+                    "movie_image": movie["stream_icon"],
+                    "cover_big": movie["stream_icon"],
+                    "name": movie["name"],
+                    "plot": "Test movie for review",
+                    "cast": "",
+                    "director": "",
+                    "genre": "Test",
+                    "releaseDate": "2024-01-01",
+                    "rating": movie["rating"],
+                    "rating_5based": movie["rating_5based"],
+                    "duration": "00:10:00",
+                    "duration_secs": 600,
+                },
+                "movie_data": {
+                    "stream_id": movie["stream_id"],
+                    "name": movie["name"],
+                    "added": movie["added"],
+                    "category_id": movie["category_id"],
+                    "container_extension": movie["container_extension"],
+                    "custom_sid": "",
+                    "direct_source": movie["direct_source"],
+                }
+            })
+
+        # 12. ✅ get_series_info — معلومات مسلسل
+        elif action == "get_series_info":
+            series_id = params.get("series_id", ["1"])[0]
+            try:
+                idx = int(series_id) - 1
+            except:
+                idx = 0
+            if 0 <= idx < len(SERIES_LIST):
+                series = SERIES_LIST[idx]
+            else:
+                series = SERIES_LIST[0]
+            self.send_json({
+                "seasons": [],
+                "info": {
+                    "name": series["name"],
+                    "cover": series["cover"],
+                    "plot": series["plot"],
+                    "cast": "",
+                    "director": "",
+                    "genre": series["genre"],
+                    "releaseDate": series["releaseDate"],
+                    "rating": series["rating"],
+                    "rating_5based": series["rating_5based"],
+                    "backdrop_path": [],
+                    "youtube_trailer": "",
+                    "episode_run_time": series["episode_run_time"],
+                    "category_id": series["category_id"],
+                },
+                "episodes": {}
+            })
+
+        # 13. رابط البث (live)
         elif action == "get_live_stream_url":
             stream_id = params.get("stream_id", ["1"])[0]
             try:
